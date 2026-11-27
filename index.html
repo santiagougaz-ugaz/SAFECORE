@@ -1,0 +1,500 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SafeCore · Panel de control</title>
+<script src="https://unpkg.com/mqtt@5/dist/mqtt.min.js"></script>
+<style>
+  :root{
+    --bg:#070a12; --panel:rgba(255,255,255,.045); --line:rgba(255,255,255,.09);
+    --text:#e8ecf6; --mute:#8b94ab; --accent:#5b8cff; --accent2:#9b6bff;
+    --ok:#34d399; --warn:#fbbf24; --bad:#f87171; --info:#60a5fa;
+  }
+  *{box-sizing:border-box;margin:0}
+  html,body{height:100%}
+  body{
+    font-family:Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+    color:var(--text);background:var(--bg);
+    background-image:
+      radial-gradient(900px 500px at 85% -10%,rgba(155,107,255,.18),transparent 60%),
+      radial-gradient(700px 500px at -10% 10%,rgba(91,140,255,.16),transparent 60%);
+    background-attachment:fixed;
+    -webkit-font-smoothing:antialiased;
+  }
+  .wrap{max-width:1080px;margin:0 auto;padding:28px 20px 60px}
+  header{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:26px}
+  .brand{display:flex;align-items:center;gap:14px}
+  .logo{width:46px;height:46px;border-radius:14px;display:grid;place-items:center;
+    background:linear-gradient(135deg,var(--accent),var(--accent2));box-shadow:0 8px 30px rgba(91,140,255,.35)}
+  .logo svg{width:24px;height:24px}
+  h1{font-size:21px;letter-spacing:.2px}
+  .sub{font-size:13px;color:var(--mute);margin-top:2px}
+  .right{display:flex;align-items:center;gap:10px}
+  .conn{display:flex;align-items:center;gap:8px;padding:8px 14px;border-radius:999px;
+    background:var(--panel);border:1px solid var(--line);font-size:13px;color:var(--mute)}
+  .dot{width:9px;height:9px;border-radius:50%;background:var(--bad);box-shadow:0 0 0 0 rgba(248,113,113,.6)}
+  .conn.on .dot{background:var(--ok);animation:pulse 2s infinite}
+  .conn.on{color:var(--text)}
+  @keyframes pulse{0%{box-shadow:0 0 0 0 rgba(52,211,153,.55)}70%{box-shadow:0 0 0 9px rgba(52,211,153,0)}100%{box-shadow:0 0 0 0 rgba(52,211,153,0)}}
+  .icon-btn{width:40px;height:40px;border-radius:12px;border:1px solid var(--line);background:var(--panel);
+    color:var(--text);cursor:pointer;display:grid;place-items:center;transition:.2s}
+  .icon-btn:hover{background:rgba(255,255,255,.09)}
+  .grid{display:grid;grid-template-columns:1.15fr 1fr;gap:18px}
+  @media(max-width:860px){.grid{grid-template-columns:1fr}}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:22px;padding:22px;
+    backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
+  .card h2{font-size:12px;font-weight:600;letter-spacing:.14em;text-transform:uppercase;color:var(--mute);margin-bottom:16px}
+
+  /* estado principal */
+  .status{display:flex;align-items:center;gap:22px}
+  .ring{position:relative;width:132px;height:132px;flex:none;border-radius:50%;display:grid;place-items:center;
+    background:conic-gradient(var(--c,var(--ok)) var(--p,100%),rgba(255,255,255,.07) 0);transition:.4s}
+  .ring::before{content:"";position:absolute;inset:9px;border-radius:50%;background:#0c1120}
+  .ring .inner{position:relative;text-align:center}
+  .ring svg{width:40px;height:40px;color:var(--c,var(--ok));transition:.3s}
+  .ring .count{font-size:26px;font-weight:700;font-variant-numeric:tabular-nums}
+  .stxt h3{font-size:30px;line-height:1.1;letter-spacing:-.5px}
+  .stxt p{color:var(--mute);font-size:14px;margin-top:8px;line-height:1.5}
+  .pill{display:inline-block;margin-top:12px;padding:5px 11px;border-radius:999px;font-size:12px;
+    background:rgba(255,255,255,.07);color:var(--mute)}
+  .state-ok{--c:var(--ok)} .state-open{--c:var(--info)} .state-lock{--c:var(--warn)}
+  .state-alarm{--c:var(--bad)} .state-unk{--c:#64748b}
+  .state-alarm .ring{animation:blink 1s infinite}
+  @keyframes blink{50%{filter:drop-shadow(0 0 18px rgba(248,113,113,.7))}}
+
+  /* acciones */
+  .actions{display:flex;flex-direction:column;gap:12px}
+  label{font-size:12px;color:var(--mute);display:block;margin-bottom:6px}
+  input{width:100%;padding:12px 14px;border-radius:12px;border:1px solid var(--line);
+    background:rgba(0,0,0,.28);color:var(--text);font-size:14px;outline:none;transition:.2s;font-family:inherit}
+  input:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(91,140,255,.18)}
+  .btn{padding:13px 16px;border-radius:14px;border:1px solid var(--line);background:var(--panel);color:var(--text);
+    font-size:14px;font-weight:600;cursor:pointer;transition:.2s;display:flex;align-items:center;justify-content:center;gap:9px;font-family:inherit}
+  .btn:hover{background:rgba(255,255,255,.09);transform:translateY(-1px)}
+  .btn:disabled{opacity:.4;cursor:not-allowed;transform:none}
+  .btn.primary{background:linear-gradient(135deg,var(--accent),var(--accent2));border:none;box-shadow:0 8px 24px rgba(91,140,255,.3)}
+  .btn.danger{background:rgba(248,113,113,.12);border-color:rgba(248,113,113,.35);color:#fecaca}
+  .btn.danger:hover{background:rgba(248,113,113,.2)}
+  .btn svg{width:17px;height:17px}
+  .hint{font-size:12px;color:var(--mute);line-height:1.5}
+
+  /* contadores */
+  .stats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-top:18px}
+  @media(max-width:560px){.stats{grid-template-columns:repeat(2,1fr)}}
+  .stat{padding:16px;border-radius:16px;background:rgba(0,0,0,.22);border:1px solid var(--line)}
+  .stat b{display:block;font-size:26px;font-variant-numeric:tabular-nums}
+  .stat span{font-size:12px;color:var(--mute)}
+
+  /* eventos */
+  .feedcard{grid-column:1/-1}
+  .feedhead{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px}
+  .feedhead h2{margin:0}
+  .clear{background:none;border:none;color:var(--mute);cursor:pointer;font-size:12px;font-family:inherit}
+  .clear:hover{color:var(--text)}
+  .feed{max-height:340px;overflow:auto;display:flex;flex-direction:column;gap:8px;padding-right:4px}
+  .feed::-webkit-scrollbar{width:6px}.feed::-webkit-scrollbar-thumb{background:rgba(255,255,255,.12);border-radius:6px}
+  .ev{display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:14px;background:rgba(0,0,0,.2);
+    border:1px solid var(--line);animation:in .35s ease}
+  @keyframes in{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:none}}
+  .badge{width:34px;height:34px;border-radius:10px;display:grid;place-items:center;flex:none;font-size:16px;
+    background:color-mix(in srgb,var(--c) 18%,transparent);color:var(--c)}
+  .ev .t{font-size:14px;font-weight:600}
+  .ev .d{font-size:12px;color:var(--mute);margin-top:2px}
+  .ev time{margin-left:auto;font-size:12px;color:var(--mute);font-variant-numeric:tabular-nums;white-space:nowrap}
+  .empty{padding:30px;text-align:center;color:var(--mute);font-size:14px}
+
+  /* ajustes / modal */
+  .overlay{position:fixed;inset:0;background:rgba(3,5,10,.7);backdrop-filter:blur(6px);display:none;
+    align-items:center;justify-content:center;padding:20px;z-index:10}
+  .overlay.show{display:flex}
+  .modal{width:100%;max-width:440px;background:#0e1424;border:1px solid var(--line);border-radius:22px;padding:24px}
+  .modal h3{font-size:18px;margin-bottom:6px}
+  .modal p{color:var(--mute);font-size:13px;margin-bottom:16px;line-height:1.5}
+  .field{margin-bottom:14px}
+  .row{display:flex;gap:10px;margin-top:6px}.row .btn{flex:1}
+  .toast{position:fixed;left:50%;bottom:26px;transform:translate(-50%,30px);opacity:0;padding:12px 18px;border-radius:14px;
+    background:#151c30;border:1px solid var(--line);font-size:14px;transition:.3s;z-index:20}
+  .toast.show{opacity:1;transform:translate(-50%,0)}
+  .conn.wait .dot{background:var(--warn)}
+  .conn.wait{color:var(--text)}
+  .pills{display:flex;gap:8px;flex-wrap:wrap}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="brand">
+      <div class="logo">
+        <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="10" width="16" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/><circle cx="12" cy="15.5" r="1.3" fill="#fff"/></svg>
+      </div>
+      <div><h1>SafeCore</h1><div class="sub" id="idcaja">Panel de control remoto</div></div>
+    </div>
+    <div class="right">
+      <div class="conn" id="conn"><span class="dot"></span><span id="conntxt">Conectando…</span></div>
+      <button class="icon-btn" id="btnCfg" title="Ajustes" aria-label="Ajustes">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <div class="grid">
+    <!-- Tarjeta 1: estado de la caja (se redibuja con cada mensaje de la Pico) -->
+    <section class="card" id="stateCard">
+      <h2>Estado de la caja</h2>
+      <div class="status state-unk" id="statusBox">
+        <div class="ring" id="ring"><div class="inner" id="ringInner"></div></div>
+        <div class="stxt">
+          <h3 id="sTitle">--</h3>
+          <p id="sDesc">Esperando datos de la Pico…</p>
+          <div class="pills">
+            <span class="pill" id="sPill">Intentos fallidos: --</span>
+            <span class="pill" id="sVib">Vibración: --</span>
+          </div>
+        </div>
+      </div>
+      <div class="stats">
+        <div class="stat"><b id="nOpen">--</b><span>Aperturas</span></div>
+        <div class="stat"><b id="nFail">--</b><span>Intentos fallidos</span></div>
+        <div class="stat"><b id="nLock">--</b><span>Bloqueos</span></div>
+        <div class="stat"><b id="nAlarm">--</b><span>Alarmas</span></div>
+      </div>
+    </section>
+
+    <!-- Tarjeta 2: órdenes hacia la Pico -->
+    <section class="card">
+      <h2>Control remoto</h2>
+      <div class="actions">
+        <button class="btn danger" id="btnBloq" disabled>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="10" width="16" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
+          <span id="btnBloqTxt">Bloquear caja 60 s</span>
+        </button>
+        <p class="hint">«Bloquear» cierra el servo y deja la caja bloqueada. Por seguridad no existe orden de abrir a distancia. La página se actualiza sola cada vez que la Pico envía datos.</p>
+      </div>
+    </section>
+
+    <!-- Tarjeta 3: lista de eventos -->
+    <section class="card feedcard">
+      <div class="feedhead"><h2>Eventos en vivo</h2><button class="clear" id="btnClear">Limpiar</button></div>
+      <div class="feed" id="feed"><div class="empty" id="empty">Esperando eventos de la caja…</div></div>
+    </section>
+  </div>
+</div>
+
+<!-- Ventana de ajustes -->
+<div class="overlay" id="ovCfg">
+  <div class="modal">
+    <h3>Ajustes</h3>
+    <p>Deben coincidir con <code>MQTT_BASE</code> y el broker del <code>main.py</code> de la Pico.</p>
+    <div class="field"><label>Broker (WebSocket seguro)</label><input id="cfgBroker"></div>
+    <div class="field"><label>BASE de los temas MQTT</label><input id="cfgBase"></div>
+    <div class="row">
+      <button class="btn" id="cfgCancel">Cancelar</button>
+      <button class="btn primary" id="cfgSave">Guardar y reconectar</button>
+    </div>
+  </div>
+</div>
+
+<!-- Confirmación antes de bloquear -->
+<div class="overlay" id="ovConfirm">
+  <div class="modal">
+    <h3>¿Bloquear la caja?</h3>
+    <p>La caja se cerrará y quedará bloqueada durante 60 segundos.</p>
+    <div class="row">
+      <button class="btn" id="cfNo">Cancelar</button>
+      <button class="btn danger" id="cfYes">Sí, bloquear</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+/* =====================================================================
+   SAFECORE · PANEL WEB
+   Cómo funciona (igual que el proyecto del invernadero):
+   1. La página se conecta al broker MQTT por WebSocket.
+   2. Se suscribe UNA vez al tema BASE + "/telemetry".
+   3. La Pico publica ahí su estado (JSON) cada 5 s, y al instante
+      cuando pasa algo. Cada mensaje redibuja la página.
+   4. Las órdenes se publican en BASE + "/cmd" como {"accion": "..."}.
+   ===================================================================== */
+
+// ---------- 1. CONFIGURACIÓN (se puede cambiar en la tuerca) ----------
+let BROKER = "wss://broker.hivemq.com:8884/mqtt";
+let BASE = "safecore_upch_7c8f";          // igual que MQTT_BASE en la Pico
+const SEGUNDOS_SIN_DATOS = 30;            // pasado este tiempo: "Pico sin datos"
+
+// Si guardaste ajustes antes, se recuperan (try por si el navegador no deja)
+try {
+  const guardado = JSON.parse(localStorage.getItem("safecore_cfg") || "{}");
+  if (guardado.broker) BROKER = guardado.broker;
+  if (guardado.base) BASE = guardado.base;
+} catch (e) {}
+
+// ---------- 2. VARIABLES GLOBALES ----------
+let cliente = null;          // conexión MQTT
+let brokerOk = false;        // ¿estamos conectados al broker?
+let ultimoMensaje = 0;       // hora (ms) del último mensaje de la Pico
+let enviando = false;        // true mientras esperamos respuesta a una orden
+let ultimoNEvento = null;    // para detectar eventos nuevos
+let finBloqueo = 0;          // hora (ms) en que termina el bloqueo
+let relojBloqueo = null;     // temporizador de la cuenta regresiva
+
+const $ = (id) => document.getElementById(id);   // atajo para buscar elementos
+
+// ---------- 3. UTILIDADES ----------
+// Devuelve "--" si el dato no vino (así nunca se ve "undefined")
+function valor(dato) {
+  return (dato === undefined || dato === null) ? "--" : dato;
+}
+
+function avisar(texto) {
+  const t = $("toast");
+  t.textContent = texto;
+  t.classList.add("show");
+  setTimeout(() => t.classList.remove("show"), 2600);
+}
+
+function horaActual() {
+  return new Date().toLocaleTimeString("es-PE", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+}
+
+// ---------- 4. INDICADOR DE CONEXIÓN ----------
+// Se llama al recibir un mensaje y también cada 5 s con setInterval
+function actualizarIndicador() {
+  const caja = $("conn");
+  const texto = $("conntxt");
+  caja.classList.remove("on", "wait");
+
+  if (!brokerOk) {
+    texto.textContent = "Conectando al broker…";
+  } else if (ultimoMensaje === 0) {
+    texto.textContent = "Esperando a la Pico";
+    caja.classList.add("wait");
+  } else if (Date.now() - ultimoMensaje > SEGUNDOS_SIN_DATOS * 1000) {
+    texto.textContent = "Pico sin datos";
+  } else {
+    texto.textContent = "En línea";
+    caja.classList.add("on");
+  }
+  $("btnBloq").disabled = !brokerOk || enviando;
+}
+
+// ---------- 5. DIBUJAR EL ESTADO ----------
+const ICONOS = {
+  cerrada: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="10" width="16" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>',
+  abierta: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="10" width="16" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 7.5-2"/></svg>',
+  alarma: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 2 20h20L12 3z"/><path d="M12 10v4M12 17.5v.1"/></svg>',
+  ninguno: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6M12 17v.1"/></svg>'
+};
+
+// Para cada estado que manda la Pico: [color, título, descripción, ícono]
+const ESTADOS = {
+  MENU:      ["ok",    "Cerrada",   "Lista para usar.",                          "cerrada"],
+  INGRESO:   ["ok",    "Cerrada",   "Alguien está ingresando una clave.",        "cerrada"],
+  ERROR:     ["ok",    "Cerrada",   "Se mostró un error de acceso.",             "cerrada"],
+  ABIERTO:   ["open",  "Abierta",   "Caja abierta.",                             "abierta"],
+  ALARMA:    ["alarm", "¡Alarma!",  "Vibración detectada: posible manipulación.", "alarma"],
+  PANICO:    ["alarm", "Coacción",  "Se usó el código de pánico.",               "alarma"],
+  BLOQUEADO: ["lock",  "Bloqueada", "La caja no acepta claves ni tarjetas.",     "cerrada"]
+};
+
+// Pinta el círculo grande. porcentaje = cuánto del anillo se rellena.
+function pintarEstado(color, titulo, descripcion, icono, porcentaje, textoCentro) {
+  const caja = $("statusBox");
+  caja.className = "status state-" + color;
+  caja.style.setProperty("--p", porcentaje + "%");
+  $("sTitle").textContent = titulo;
+  $("sDesc").textContent = descripcion;
+  $("ringInner").innerHTML = textoCentro ? '<div class="count">' + textoCentro + '</div>' : ICONOS[icono];
+}
+
+// Cuenta regresiva del bloqueo: corre sola entre mensajes de la Pico
+function iniciarCuentaRegresiva(segundos) {
+  finBloqueo = Date.now() + segundos * 1000;
+  if (relojBloqueo) return;                 // ya está corriendo
+  relojBloqueo = setInterval(() => {
+    const quedan = Math.max(0, Math.ceil((finBloqueo - Date.now()) / 1000));
+    pintarEstado("lock", "Bloqueada", ESTADOS.BLOQUEADO[2], "cerrada", (quedan / 60) * 100, quedan + "s");
+    if (quedan <= 0) detenerCuentaRegresiva();
+  }, 250);
+}
+
+function detenerCuentaRegresiva() {
+  clearInterval(relojBloqueo);
+  relojBloqueo = null;
+}
+
+// *** Esta función se llama con CADA mensaje de la Pico: redibuja todo ***
+function mostrar(datos) {
+  // Estado principal
+  const e = ESTADOS[datos.estado] || ["unk", valor(datos.estado), "Estado recibido de la caja.", "ninguno"];
+  if (datos.estado === "BLOQUEADO") {
+    // La Pico dice cuántos segundos faltan; la cuenta corre sola hasta el próximo mensaje
+    const segundos = (typeof datos.restante === "number" && datos.restante > 0) ? datos.restante : 0;
+    iniciarCuentaRegresiva(segundos);
+  } else {
+    detenerCuentaRegresiva();
+    pintarEstado(e[0], e[1], e[2], e[3], 100, "");
+  }
+
+  // Pastillas y contadores (si un dato no viene, se ve "--")
+  $("sPill").textContent = "Intentos fallidos: " + valor(datos.intentos) + " de " + valor(datos.max_intentos);
+  $("sVib").textContent = "Vibración: " + (datos.vibracion === 1 ? "detectada" : datos.vibracion === 0 ? "quieta" : "--");
+  $("nOpen").textContent = valor(datos.aperturas);
+  $("nFail").textContent = valor(datos.fallos);
+  $("nLock").textContent = valor(datos.bloqueos);
+  $("nAlarm").textContent = valor(datos.alarmas);
+
+  // Eventos: si n_evento subió, hay un evento nuevo
+  if (typeof datos.n_evento === "number") {
+    if (ultimoNEvento !== null && datos.n_evento > ultimoNEvento) {
+      agregarEvento(datos.evento);
+    }
+    ultimoNEvento = datos.n_evento;
+  }
+}
+
+// ---------- 6. LISTA DE EVENTOS ----------
+// Para cada evento que manda la Pico: [ícono, color, título, detalle]
+const EVENTOS = {
+  SISTEMA_INICIADO:       ["⚡", "var(--info)", "Sistema iniciado", "La caja se encendió."],
+  ACCESO_AUTORIZADO:      ["🔓", "var(--ok)",   "Apertura con clave", "Clave correcta."],
+  ACCESO_RFID_AUTORIZADO: ["💳", "var(--ok)",   "Apertura con tarjeta", "Tarjeta RFID autorizada."],
+  CAJA_CERRADA:           ["🔒", "var(--info)", "Caja cerrada", "Se cerró manualmente."],
+  ALERTA_PANICO_COACCION: ["🚨", "var(--bad)",  "Alerta de coacción", "Se ingresó el código de pánico."],
+  CIERRE_AUTO_PANICO:     ["🔒", "var(--warn)", "Cierre automático", "Tras el código de pánico."],
+  ALARMA_VIBRACION:       ["📳", "var(--bad)",  "Alarma por vibración", "Posible manipulación."],
+  BLOQUEO_POST_ALARMA:    ["⛔", "var(--warn)", "Bloqueo tras alarma", "60 segundos."],
+  BLOQUEO_POR_INTENTOS:   ["⛔", "var(--warn)", "Bloqueo por intentos", "3 intentos fallidos."],
+  BLOQUEO_REMOTO:         ["📲", "var(--warn)", "Bloqueo remoto", "Enviado desde este panel."],
+  FIN_BLOQUEO:            ["✅", "var(--ok)",   "Fin del bloqueo", "La caja está lista."]
+};
+
+function describirEvento(nombre) {
+  if (EVENTOS[nombre]) return EVENTOS[nombre];
+  // Estos llevan el número de intento al final: CLAVE_INCORRECTA_INTENTO_2
+  const intento = nombre.split("_").pop();
+  if (nombre.startsWith("CLAVE_INCORRECTA")) return ["✖", "var(--bad)", "Clave incorrecta", "Intento " + intento + " de 3."];
+  if (nombre.startsWith("RFID_RECHAZADO")) return ["✖", "var(--bad)", "Tarjeta rechazada", "Intento " + intento + " de 3."];
+  return ["•", "var(--mute)", nombre, "Evento recibido."];
+}
+
+function agregarEvento(nombre) {
+  const info = describirEvento(valor(nombre));
+  const vacio = $("empty");
+  if (vacio) vacio.remove();
+
+  const fila = document.createElement("div");
+  fila.className = "ev";
+  fila.innerHTML = '<div class="badge" style="--c:' + info[1] + '">' + info[0] + '</div>' +
+                   '<div><div class="t"></div><div class="d"></div></div><time>' + horaActual() + '</time>';
+  fila.querySelector(".t").textContent = info[2];
+  fila.querySelector(".d").textContent = info[3];
+
+  const lista = $("feed");
+  lista.insertBefore(fila, lista.firstChild);      // el más nuevo arriba
+  while (lista.children.length > 60) lista.removeChild(lista.lastChild);
+}
+
+// ---------- 7. MQTT ----------
+function conectar() {
+  if (cliente) { try { cliente.end(true); } catch (e) {} }
+  brokerOk = false;
+  ultimoMensaje = 0;
+  ultimoNEvento = null;
+  $("idcaja").textContent = "BASE: " + BASE;
+  actualizarIndicador();
+
+  if (typeof mqtt === "undefined") {
+    $("conntxt").textContent = "Sin librería MQTT (¿hay internet?)";
+    return;
+  }
+
+  cliente = mqtt.connect(BROKER, {
+    clientId: "safecore-web-" + Math.random().toString(16).slice(2, 8),
+    reconnectPeriod: 3000
+  });
+
+  // Al conectar: suscribirse UNA sola vez al tema de datos
+  cliente.on("connect", () => {
+    brokerOk = true;
+    cliente.subscribe(BASE + "/telemetry");
+    actualizarIndicador();
+  });
+  cliente.on("close", () => { brokerOk = false; actualizarIndicador(); });
+  cliente.on("error", () => { brokerOk = false; actualizarIndicador(); });
+
+  // Cada mensaje de la Pico: leer el JSON y redibujar todo
+  cliente.on("message", (tema, mensaje) => {
+    let datos;
+    try {
+      datos = JSON.parse(mensaje.toString());
+    } catch (e) {
+      return;                                  // mensaje que no es JSON: se ignora
+    }
+    ultimoMensaje = Date.now();
+    mostrar(datos);
+
+    // Llegó la respuesta de la Pico: ya no estamos "Enviando..."
+    if (enviando) {
+      enviando = false;
+      $("btnBloqTxt").textContent = "Bloquear caja 60 s";
+    }
+    actualizarIndicador();
+  });
+}
+
+// ---------- 8. ÓRDENES HACIA LA PICO ----------
+function enviarOrden(accion, extra) {
+  const orden = Object.assign({ accion: accion }, extra || {});
+  cliente.publish(BASE + "/cmd", JSON.stringify(orden));
+  enviando = true;
+  $("btnBloqTxt").textContent = "Enviando...";
+  actualizarIndicador();
+  // Por si la Pico no responde, no dejar el botón bloqueado para siempre
+  setTimeout(() => {
+    if (enviando) {
+      enviando = false;
+      $("btnBloqTxt").textContent = "Bloquear caja 60 s";
+      actualizarIndicador();
+    }
+  }, 15000);
+}
+
+$("btnBloq").onclick = () => $("ovConfirm").classList.add("show");   // pide confirmar
+$("cfNo").onclick = () => $("ovConfirm").classList.remove("show");
+$("cfYes").onclick = () => {
+  $("ovConfirm").classList.remove("show");
+  enviarOrden("bloquear");
+};
+
+// ---------- 9. AJUSTES Y LIMPIAR ----------
+$("btnClear").onclick = () => {
+  $("feed").innerHTML = '<div class="empty" id="empty">Esperando eventos de la caja…</div>';
+};
+$("btnCfg").onclick = () => {
+  $("cfgBroker").value = BROKER;
+  $("cfgBase").value = BASE;
+  $("ovCfg").classList.add("show");
+};
+$("cfgCancel").onclick = () => $("ovCfg").classList.remove("show");
+$("cfgSave").onclick = () => {
+  BROKER = $("cfgBroker").value.trim() || BROKER;
+  BASE = $("cfgBase").value.trim() || BASE;
+  try { localStorage.setItem("safecore_cfg", JSON.stringify({ broker: BROKER, base: BASE })); } catch (e) {}
+  $("ovCfg").classList.remove("show");
+  conectar();
+};
+["ovCfg", "ovConfirm"].forEach((id) => {
+  $(id).addEventListener("click", (ev) => { if (ev.target === $(id)) $(id).classList.remove("show"); });
+});
+
+// ---------- 10. ARRANQUE ----------
+pintarEstado("unk", "--", "Esperando datos de la Pico…", "ninguno", 100, "");
+conectar();
+setInterval(actualizarIndicador, 5000);   // revisa si la Pico dejó de enviar
+</script>
+</body>
+</html>
